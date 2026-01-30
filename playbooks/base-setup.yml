@@ -1,0 +1,51 @@
+---
+- name: Базовая настройка всех серверов
+  hosts: all
+  become: yes
+  vars:
+    timezone: Europe/Moscow
+    locales:
+      - en_US.UTF-8
+      - ru_RU.UTF-8
+
+  tasks:
+    - name: создать директорию /tmp/ansible-tmp
+      file:
+        path: /tmp/ansible-tmp
+        state: directory
+        mode: "0755"
+
+    - name: Обновить кэш пакетов и обновить систему
+      apt:
+        update_cache: yes
+        upgrade: dist
+        cache_valid_time: 3600
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - name: Установить python3 и необходимые пакеты
+      apt:
+        name:
+          - python3
+          - python3-pip
+          - python3-venv
+          - python3-dev
+        state: present
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - name: Установить часовой пояс
+      timezone:
+        name: "{{ timezone }}"
+
+    - name: Включить и запустить службу синхронизации времени
+      systemd:
+        name: systemd-timesyncd
+        enabled: yes
+        state: started
+
+    - name: Сгенерировать локали
+      locale_gen:
+        name: "{{ item }}"
+        state: present
+      loop: "{{ locales }}"

@@ -1,0 +1,69 @@
+---
+- name: Настройка PostgreSQL Replica
+  hosts: db_replica
+  become: yes
+  vars:
+    pg_version: "14"
+    pg_data_dir: "/var/lib/postgresql/{{ pg_version }}/main"
+    master_host: "192.168.122.20"
+    replication_user: "replicator"
+    replication_password: "repl_strong_pass_456"
+
+  tasks:
+    - name: Установить PostgreSQL
+      apt:
+        name:
+          - postgresql-{{ pg_version }}
+          - postgresql-client-{{ pg_version }}
+        state: present
+        update_cache: yes
+
+    - name: Остановить PostgreSQL
+      systemd:
+        name: postgresql
+        state: stopped
+
+    - name: Удалить старые данные реплики
+      file:
+        path: "{{ pg_data_dir }}"
+        state: absent
+
+    - name: Создать каталог данных
+      file:
+        path: "{{ pg_data_dir }}"
+        state: directory
+        owner: postgres
+        group: postgres
+        mode: "0700"
+
+    - name: Выполнить pg_basebackup
+      shell: |
+        PGPASSWORD='{{ replication_password }}' \
+        pg_basebackup -h {{ master_host }} -U {{ replication_user }} \
+        -D {{ pg_data_dir }} -P -v -R -X stream
+      args:
+        creates: "{{ pg_data_dir }}/PG_VERSION"
+
+    - name: Исправить права на данные
+      file:
+        path: "{{ pg_data_dir }}"
+        state: directory
+        recurse: yes
+        owner: postgres
+        group: postgres
+
+    - name: Запустить PostgreSQL
+      systemd:
+        name: postgresql
+        enabled: yes
+        state: started
+
+    - name: Проверить, что реплика работает
+      shell: |
+        sleep 3
+        sudo -u postgres psql -c "SELECT pg_is_in_recovery();"
+      register: check_result
+      changed_when: false
+
+    - debug:
+        msg: "Реплика работает: {{ check_result.stdout_lines }}"

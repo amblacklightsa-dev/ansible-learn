@@ -1,0 +1,71 @@
+---
+- name: Настройка PostgreSQL Master
+  hosts: db_master
+  become: yes
+  vars:
+    pg_version: "14"
+    joomla_db_name: "joomla_db"
+    joomla_db_user: "joomla_user"
+    joomla_db_password: "joomla_secure_password_123"
+    replication_user: "replicator"
+    replication_password: "repl_strong_pass_456"
+
+  tasks:
+    - name: Установить PostgreSQL
+      apt:
+        name:
+          - postgresql
+          - postgresql-client
+        state: present
+        update_cache: yes
+
+    - name: Запустить PostgreSQL
+      systemd:
+        name: postgresql
+        enabled: yes
+        state: started
+
+    - name: Создать пользователя репликации
+      shell: |
+        sudo -u postgres psql -c "CREATE USER {{ replication_user }} WITH REPLICATION LOGIN PASSWORD '{{ replication_password }}';" 2>/dev/null || true
+      changed_when: false
+
+    - name: Создать пользователя Joomla
+      shell: |
+        sudo -u postgres psql -c "CREATE USER {{ joomla_db_user }} WITH LOGIN PASSWORD '{{ joomla_db_password }}';" 2>/dev/null || true
+      changed_when: false
+
+    - name: Создать БД для Joomla
+      shell: |
+        sudo -u postgres psql -c "CREATE DATABASE {{ joomla_db_name }} OWNER {{ joomla_db_user }} ENCODING 'UTF8' TEMPLATE template0;" 2>/dev/null || true
+      changed_when: false
+
+    - name: Настроить postgresql.conf для репликации
+      lineinfile:
+        path: /etc/postgresql/{{ pg_version }}/main/postgresql.conf
+        regexp: "^#?{{ item.key }}"
+        line: "{{ item.key }} = {{ item.value }}"
+      loop:
+        - { key: "listen_addresses", value: "'*'" }
+        - { key: "wal_level", value: "replica" }
+        - { key: "max_wal_senders", value: "10" }
+        - { key: "wal_keep_size", value: "1GB" }
+        - { key: "max_wal_size", value: "2GB" }
+      notify: Перезапустить PostgreSQL
+
+    - name: Настроить pg_hba.conf
+      blockinfile:
+        path: /etc/postgresql/{{ pg_version }}/main/pg_hba.conf
+        block: |
+          # Репликация
+          host replication {{ replication_user }} 192.168.122.0/24 md5
+          # Доступ для приложений
+          host all all 192.168.122.0/24 md5
+        marker: "# {mark} ANSIBLE MANAGED BLOCK - REPLICATION"
+      notify: Перезапустить PostgreSQL
+
+  handlers:
+    - name: Перезапустить PostgreSQL
+      systemd:
+        name: postgresql
+        state: restarted

@@ -1,0 +1,69 @@
+---
+- name: Настройка PostgreSQL Replica (без become_user)
+  hosts: db_replica
+  become: yes
+  vars:
+    pg_version: "14"
+    pg_data_dir: "/etc/postgresql/{{ pg_version }}/main"
+    master_host: "192.168.122.20"
+    replication_user: "replicator"
+    replication_password: "repl_strong_pass_456"
+
+  tasks:
+    - name: Установить PostgreSQL
+      apt:
+        name:
+          - postgresql-{{ pg_version }}
+          - postgresql-client-{{ pg_version }}
+        state: present
+        update_cache: yes
+
+    - name: Остановить PostgreSQL
+      systemd:
+        name: postgresql
+        state: stopped
+
+    - name: Удалить старые данные
+      file:
+        path: "{{ pg_data_dir }}/data"
+        state: absent
+
+    - name: Создать каталог данных
+      file:
+        path: "{{ pg_data_dir }}/data"
+        state: directory
+        owner: postgres
+        group: postgres
+        mode: "0700"
+
+    - name: Запустить pg_basebackup через shell (без become_user)
+      shell: |
+        PGPASSWORD='{{ replication_password }}' \
+        pg_basebackup -h {{ master_host }} -U {{ replication_user }} -D {{ pg_data_dir }}/data -P -v -R -X stream
+      args:
+        creates: "{{ pg_data_dir }}/data/PG_VERSION"
+      async: 300
+      poll: 10
+
+    - name: Исправить владельца каталога данных
+      file:
+        path: "{{ pg_data_dir }}/data"
+        state: directory
+        recurse: yes
+        owner: postgres
+        group: postgres
+        mode: "0700"
+
+    - name: Убедиться, что standby.signal существует
+      file:
+        path: "{{ pg_data_dir }}/data/standby.signal"
+        state: touch
+        owner: postgres
+        group: postgres
+        mode: "0600"
+
+    - name: Запустить PostgreSQL
+      systemd:
+        name: postgresql
+        enabled: yes
+        state: started

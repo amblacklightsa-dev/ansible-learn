@@ -1,0 +1,77 @@
+---
+- name: Настройка PostgreSQL Master (надёжно)
+  hosts: db_master
+  become: yes
+  vars:
+    joomla_db_name: "joomla_db"
+    joomla_db_user: "joomla_user"
+    joomla_db_password: "joomla_secure_password_123"
+    pg_version: "14"
+    replication_user: "replicator"
+    replication_password: "repl_strong_pass_456"
+
+  tasks:
+    - name: Установить PostgreSQL
+      apt:
+        name:
+          - postgresql
+          - postgresql-client
+        state: present
+        update_cache: yes
+
+    - name: Запустить PostgreSQL
+      systemd:
+        name: postgresql
+        enabled: yes
+        state: started
+
+    - name: Создать пользователя репликации
+      command: |
+        sudo -u postgres psql -c "CREATE USER {{ replication_user }} WITH REPLICATION LOGIN PASSWORD '{{ replication_password }}';"
+      args:
+        creates: "/tmp/.replicator_created"
+
+    - name: Создать пользователя Joomla
+      command: |
+        sudo -u postgres psql -c "CREATE USER {{ joomla_db_user }} WITH LOGIN PASSWORD '{{ joomla_db_password }}';"
+      args:
+        creates: "/tmp/.joomla_user_created"
+
+    - name: Создать БД для Joomla
+      command: |
+        sudo -u postgres psql -c "CREATE DATABASE {{ joomla_db_name }} OWNER {{ joomla_db_user }} ENCODING 'UTF8' LC_COLLATE 'ru_RU.UTF-8' LC_CTYPE 'ru_RU.UTF-8' TEMPLATE template0;"
+      args:
+        creates: "/tmp/.joomla_db_created"
+
+    - name: Выдать права на БД
+      command: |
+        sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE {{ joomla_db_name }} TO {{ joomla_db_user }};"
+      args:
+        creates: "/tmp/.joomla_grants"
+
+    - name: Настроить postgresql.conf
+      lineinfile:
+        path: /etc/postgresql/{{ pg_version }}/main/postgresql.conf
+        regexp: "^#?{{ item.key }}"
+        line: "{{ item.key }} = {{ item.value }}"
+      loop:
+        - { key: "listen_addresses", value: "'*'" }
+        - { key: "wal_level", value: "replica" }
+        - { key: "max_wal_senders", value: "10" }
+        - { key: "hot_standby", value: "on" }
+      notify: Перезапустить PostgreSQL
+
+    - name: Настроить pg_hba.conf
+      blockinfile:
+        path: /etc/postgresql/{{pg_version }}/main/pg_hba.conf
+        block: |
+          host replication {{ replication_user }} 192.168.122.0/24 md5
+          host all all 192.168.122.0/24 md5
+        marker: "# {mark} ANSIBLE MANAGED BLOCK"
+      notify: Перезапустить PostgreSQL
+
+  handlers:
+    - name: Перезапустить PostgreSQL
+      systemd:
+        name: postgresql
+        state: restarted

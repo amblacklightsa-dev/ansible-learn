@@ -1,0 +1,26 @@
+# ~/thesis-ansible/inventory
+[web_srv]
+web ansible_host=192.168.122.10
+
+[app]
+app1 ansible_host=192.168.122.11
+app2 ansible_host=192.168.122.12
+
+[db_master]
+db-master ansible_host=192.168.122.20
+
+[db_replica]
+db-replica ansible_host=192.168.122.21
+
+[replace]
+db-replace ansible_host=192.168.122.22
+
+[db:children]
+db_master
+db_replica
+
+[monitoring_srv]
+monitoring ansible_host=192.168.122.30
+
+[all:vars]
+ansible_python_interpreter=/usr/bin/python3
